@@ -128,6 +128,11 @@ def is_plasma():
     return "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
 
 
+def desktop():
+    """The desktop's name, for the few messages a person reads as written."""
+    return "Plasma" if is_plasma() else "GNOME"
+
+
 def plasma_variant(layouts, index):
     """Read and reconcile the XKB variant for layouts[index] from KDE's kxkbrc."""
     layout = layouts[index]
@@ -569,7 +574,7 @@ class Desktop:
             elif code == 1:
                 fail("Screen sharing was declined. Try again and choose Share.")
             else:
-                fail("GNOME closed the sharing request. Try again.")
+                fail("%s closed the sharing request. Try again." % desktop())
 
         subscription = self.bus.signal_subscribe(
             PORTAL,
@@ -677,8 +682,8 @@ class Desktop:
         def started(results):
             if not can_share(results):
                 raise RuntimeError(
-                    "Turn on “Allow Remote Interaction” and choose a display "
-                    "when GNOME asks."
+                    "Allow remote control and choose a display when %s asks."
+                    % desktop()
                 )
             self.node, properties = results["streams"][0]
             self.positioned = "position" in properties
@@ -768,7 +773,7 @@ class Desktop:
             if self.shown:
                 done()
             elif time.monotonic() > deadline:
-                fail("GNOME didn't send a screen image. Try again.")
+                fail("%s didn't send a screen image. Try again." % desktop())
             else:
                 if time.monotonic() > again:
                     again = time.monotonic() + AGAIN
@@ -882,7 +887,7 @@ class Desktop:
         width, height, stride = shown.width, shown.height, shown.stride
         payload = shown.pixels
         if stride < width * 4 or len(payload) < stride * height:
-            raise RuntimeError("Invalid GNOME screen frame.")
+            raise RuntimeError("Invalid %s screen frame." % desktop())
         if stride != width * 4 or len(payload) != stride * height:
             payload = b"".join(
                 payload[y * stride : y * stride + width * 4] for y in range(height)
@@ -959,7 +964,7 @@ class Desktop:
         # Only a successful check can unlock this move for a click. A late
         # frame after failure or a superseded timer cannot do so.
         move = self.pending_move = object()
-        problem = "Paused. GNOME could not confirm the pointer position."
+        problem = "Paused. %s could not confirm the pointer position." % desktop()
         if not self.inside(target):
             fail(problem)
             return

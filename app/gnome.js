@@ -7,7 +7,6 @@ const { spawn: start, execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 const SILENT = 90000;
-const ENDED = "GNOME screen sharing ended.";
 const symbols = {
   enter: 0xff0d,
   tab: 0xff09,
@@ -230,6 +229,8 @@ class Portal {
   constructor({ spawn = start, silent = SILENT, plasma = false } = {}) {
     this.spawn = spawn;
     this.plasma = plasma;
+    // The desktop's name, for the few messages a person reads as written.
+    this.name = plasma ? "Plasma" : "GNOME";
     this.silent = silent;
     this.requests = new Map();
     this.id = 0;
@@ -237,18 +238,22 @@ class Portal {
     // Only open() turns this on. After Stop, a late reply or pointer check
     // must not start sharing again.
     this.allowed = false;
-    // Replaced by the app so a later launch can skip the GNOME dialog.
+    // Replaced by the app so a later launch can skip the permission dialog.
     this.token = { load: () => null, save: () => {}, clear: () => {} };
     this.skipRestore = false;
     // Called if sharing ends without Opensky asking for it.
     this.ended = () => {};
+  }
+  // The message shown when sharing ends, named for this desktop.
+  get ending() {
+    return this.name + " screen sharing ended.";
   }
   open() {
     this.allowed = true;
     return this.resume();
   }
   resume() {
-    if (!this.allowed) return Promise.reject(Error(ENDED));
+    if (!this.allowed) return Promise.reject(Error(this.ending));
     if (this.opening) return this.opening;
     const opening = (this.opening = this.connect().catch((e) => {
       // Stop and a new command can come first. Leave that session alone.
@@ -263,7 +268,7 @@ class Portal {
     // GNOME replaces the saved permission each time. Let a stopped session
     // hand back the new one before asking again.
     await this.gone;
-    if (!current()) throw Error(ENDED);
+    if (!current()) throw Error(this.ending);
     // Use the system libraries and desktop session. Provider keys and the
     // AppImage's library overrides have no place in the Python helper.
     const env = { PATH: "/usr/bin:/bin" };
@@ -307,13 +312,13 @@ class Portal {
     });
     child.stdin.on("error", () => {});
     child.on("error", () =>
-      ended("Install python3 to control GNOME on Wayland."),
+      ended(`Install python3 to control ${this.name} on Wayland.`),
     );
     child.on("close", () =>
       ended(
         /No module named|Namespace .* not available/.test(problem)
-          ? "Install python3-gi to control GNOME on Wayland."
-          : ENDED,
+          ? `Install python3-gi to control ${this.name} on Wayland.`
+          : this.ending,
       ),
     );
     child.stdout.on("data", (chunk) => {
@@ -340,10 +345,10 @@ class Portal {
           try {
             message = JSON.parse(data.subarray(0, end));
           } catch {
-            return ended("Invalid GNOME desktop response.");
+            return ended(`Invalid ${this.name} desktop response.`);
           }
           if (!message || typeof message !== "object" || Array.isArray(message))
-            return ended("Invalid GNOME desktop response.");
+            return ended(`Invalid ${this.name} desktop response.`);
           chunks = [data.subarray(end + 1)];
           size = chunks[0].length;
           if ("bytes" in message) {
@@ -355,7 +360,7 @@ class Portal {
               bytes !== width * height * 4 ||
               bytes > 256 * 1024 * 1024
             )
-              return ended("Invalid GNOME screen frame.");
+              return ended(`Invalid ${this.name} screen frame.`);
             header = message;
           } else if (message.event === "ready") connected();
           else if (message.event === "incomplete") {
@@ -372,9 +377,9 @@ class Portal {
               this.token.save(message.token);
               this.skipRestore = false;
             } catch {
-              // Sharing can continue. GNOME will ask again next time.
+              // Sharing can continue. The desktop will ask again next time.
             }
-          } else if (message.event === "closed") ended(ENDED);
+          } else if (message.event === "closed") ended(this.ending);
           else {
             if (current() && !this.bounds) failure = message.error;
             this.settle(message);
@@ -382,14 +387,14 @@ class Portal {
         }
       }
     });
-    // Until now the helper hasn't contacted GNOME, so Stop can just kill it.
+    // Until now the helper hasn't contacted the desktop, so Stop can kill it.
     await Promise.race([ready, this.gone]);
-    if (!current()) throw Error(failure || ENDED);
+    if (!current()) throw Error(failure || this.ending);
     this.contacted = true;
     restoring = this.skipRestore ? null : this.token.load();
     const { monitor } = await this.send("start", { token: restoring });
     restoring = null;
-    if (!current()) throw Error(ENDED);
+    if (!current()) throw Error(this.ending);
     this.bounds = monitor;
     this.rest();
   }
@@ -397,7 +402,7 @@ class Portal {
   // listening can resume with its next request.
   rest() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.disconnect(ENDED), this.silent);
+    this.timer = setTimeout(() => this.disconnect(this.ending), this.silent);
     this.timer.unref?.();
   }
   settle(message, image) {
@@ -417,7 +422,7 @@ class Portal {
   }
   send(op, values) {
     return new Promise((resolve, reject) => {
-      if (!this.child) throw Error(ENDED);
+      if (!this.child) throw Error(this.ending);
       const id = ++this.id;
       this.requests.set(id, { resolve, reject });
       this.child.stdin.write(JSON.stringify({ ...values, id, op }) + "\n");
@@ -426,11 +431,11 @@ class Portal {
   async call(op, values) {
     const opening = this.resume();
     await opening;
-    if (!this.allowed || opening !== this.opening) throw Error(ENDED);
+    if (!this.allowed || opening !== this.opening) throw Error(this.ending);
     this.rest();
     return this.send(op, values);
   }
-  close(message = ENDED) {
+  close(message = this.ending) {
     this.allowed = false;
     this.disconnect(message);
   }

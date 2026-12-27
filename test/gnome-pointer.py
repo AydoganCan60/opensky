@@ -386,6 +386,9 @@ class LeavingTest(unittest.TestCase):
     BAR, PAGE = (40, 28, 20, 255), (250, 250, 250, 255)
 
     def setUp(self):
+        env = patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
         self.desktop = d = portal["Desktop"](Mock(), Mock())
         d.origin, d.size, d.cursor = (0, 0), (40, 20), None
         self.time = 5
