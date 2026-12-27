@@ -1,5 +1,8 @@
-// GNOME Wayland only lets an app see the screen or send input through the
-// desktop portal. One helper holds that session, so the person approves once.
+// GNOME and KDE Plasma on Wayland only let an app see the screen or send input
+// through the desktop portal. One helper holds that session, so the person
+// approves once. Plasma implements the same RemoteDesktop and ScreenCast
+// portals, so it shares this driver with its own keyboard layout and idle
+// source.
 const { spawn: start, execFileSync } = require("node:child_process");
 const path = require("node:path");
 
@@ -27,11 +30,16 @@ const symbols = {
   meta: 0xffeb,
 };
 
+const desktopIs = (env, name) =>
+  (env.XDG_CURRENT_DESKTOP || "").split(":").includes(name);
+const isPlasma = (env) => desktopIs(env, "KDE");
+// Plasma serves the same portal, so it uses GNOME's driver with a KDE layout
+// and idle source in the helper.
 function isGnomeWayland(env) {
   return Boolean(
     env.WAYLAND_DISPLAY &&
     !env.HYPRLAND_INSTANCE_SIGNATURE &&
-    (env.XDG_CURRENT_DESKTOP || "").split(":").includes("GNOME"),
+    (desktopIs(env, "GNOME") || isPlasma(env)),
   );
 }
 
@@ -122,13 +130,50 @@ function relaunchX11(
   });
 }
 
+// A shared surface that matches no display cannot be clicked safely.
+const UNVERIFIED =
+  "Opensky can’t match the shared screen to this computer’s displays. Check your display settings, then try again.";
+
+// The rectangle that covers every display, for a compositor that streams the
+// whole workspace as one surface without saying where it sits.
+function unite(bounds) {
+  if (!bounds.length) return null;
+  const x = Math.min(...bounds.map((b) => b.x));
+  const y = Math.min(...bounds.map((b) => b.y));
+  const right = Math.max(...bounds.map((b) => b.x + b.width));
+  const bottom = Math.max(...bounds.map((b) => b.y + b.height));
+  return { x, y, width: right - x, height: bottom - y };
+}
+
 // Match the portal's logical monitor rectangle. Electron can expose only one
 // screen even if the user selected another in the system dialog.
 // With larger text, Electron divides the rectangle by the text scale and rounds
 // it outward. Its scale factor is the text scale times the whole number GNOME
 // draws X11 windows at. Compare with what it would report, give or take one.
+// A stream with no position is Plasma's shared workspace, which covers every
+// display as one surface: accept it only when its size is the whole layout's
+// united bounds, and treat it as a single surface without a display id.
 function portalDisplay(displays, selected) {
-  if (!selected || selected.positioned === false) return null;
+  if (!selected) return null;
+  if (selected.positioned === false) {
+    const bounds = unite(displays.map(({ bounds }) => bounds));
+    if (
+      !bounds ||
+      selected.width !== bounds.width ||
+      selected.height !== bounds.height
+    )
+      return null;
+    return {
+      id: -1,
+      label: "",
+      touchSupport: false,
+      size: bounds,
+      workArea: bounds,
+      rotation: 0,
+      scaleFactor: 1,
+      bounds,
+    };
+  }
   const { x, y, width, height } = selected;
   if (![x, y, width, height].every(Number.isFinite)) return null;
   const matches = displays.filter(({ bounds, scaleFactor }) => {
@@ -156,6 +201,13 @@ function portalDisplay(displays, selected) {
   });
   return matches.length === 1 ? matches[0] : null;
 }
+// The global rectangle the shared surface covers. Pointer coordinates and
+// marks are computed against this, never against the stream's own origin, which
+// is (0, 0) when the desktop does not report a position.
+function portalRect(displays, selected) {
+  const display = portalDisplay(displays, selected);
+  return display ? display.bounds : null;
+}
 // Where the portal's pointer is in Electron's units.
 function portalPoint(point, selected, display) {
   if (!point || !selected || !display) return null;
@@ -175,8 +227,9 @@ function portalSource(sources, displays, selected) {
 }
 
 class Portal {
-  constructor({ spawn = start, silent = SILENT } = {}) {
+  constructor({ spawn = start, silent = SILENT, plasma = false } = {}) {
     this.spawn = spawn;
+    this.plasma = plasma;
     this.silent = silent;
     this.requests = new Map();
     this.id = 0;
@@ -353,7 +406,11 @@ class Portal {
     this.requests.delete(message.id);
     if (message.error === "Unknown keyboard layout")
       request.reject(
-        Error("Paused · GNOME couldn’t confirm your keyboard layout."),
+        Error(
+          this.plasma
+            ? "Paused · Plasma couldn’t confirm your keyboard layout."
+            : "Paused · GNOME couldn’t confirm your keyboard layout.",
+        ),
       );
     else if (message.error) request.reject(Error(message.error));
     else request.resolve(image ? { ...message, image } : message);
@@ -396,8 +453,9 @@ class Portal {
   }
 }
 
-function gnome(options) {
+function gnome(options = {}) {
   const portal = new Portal(options);
+  const displays = options.displays || (() => []);
   return {
     gnome: true,
     // GNOME can forget skipTaskbar when a window hides. Keep both windows
@@ -422,6 +480,13 @@ function gnome(options) {
     },
     async monitor() {
       await portal.resume();
+      // Plasma streams every display as one surface with no position. Accept it
+      // only when it covers the whole layout; otherwise a click can't be placed.
+      if (portal.bounds && portal.bounds.positioned === false) {
+        const rect = portalRect(displays(), portal.bounds);
+        if (!rect) throw Error(UNVERIFIED);
+        return rect;
+      }
       return portal.bounds;
     },
     // Opensky hides its bar right after this. The next picture waits until the
@@ -453,7 +518,7 @@ function gnome(options) {
         // The helper finds letters on the active keyboard layout.
         keys: names.map((name) => symbols[name] ?? name),
       }),
-    // GNOME can only press keys that the active layout has.
+    // The helper can only press keys that the active layout has.
     typable: async (text) => (await portal.call("typable", { text })).typable,
     type: (text) => portal.call("type", { text }),
     paste: () => portal.call("paste"),
@@ -461,13 +526,16 @@ function gnome(options) {
 }
 module.exports = {
   gnome,
+  isPlasma,
   isGnomeWayland,
   usesX11Overlay,
   needsX11Relaunch,
   hyprlandScale,
   portalDisplay,
+  portalRect,
   portalPoint,
   portalSource,
+  UNVERIFIED,
   Portal,
   relaunchX11,
 };
