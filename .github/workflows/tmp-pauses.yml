@@ -3,11 +3,11 @@ on: { push: { branches: [test/mail-filter] } }
 permissions: { contents: read }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { os: [macos-26], tap: ["", "25 session"], hang: ["", "120 700", "300 900", "700 1500"] } }
-    name: ${{ matrix.os }} [${{ matrix.tap }}] hang [${{ matrix.hang }}]
+    strategy: { fail-fast: false, matrix: { os: [macos-26], tap: [""], hang: ["", "300 900"], part: [1, 2, 3] } }
+    name: ${{ matrix.os }} [${{ matrix.tap }}] hang [${{ matrix.hang }}] ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
-    env: { TAP: "${{ matrix.tap }}", HANG: "${{ matrix.hang }}", ONLY: mail, N: "15", THINK: "900" }
+    env: { TAP: "${{ matrix.tap }}", HANG: "${{ matrix.hang }}", ONLY: mail, N: "25", THINK: "900" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -22,7 +22,6 @@ jobs:
           python3 lab/why.py .; python3 lab/why.py ../v0918
           if [ -n "$TAP" ]; then ./tap $TAP & sleep 3; fi
           node lab/count.js "[$TAP]"
-          node lab/pauses.js ../v0918 0.9.18; pkill -9 -i electron; sleep 4
           node lab/pauses.js . new; exit 0
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
