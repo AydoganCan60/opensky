@@ -3,7 +3,7 @@ on: { push: { branches: [test/bar-lag] } }
 permissions: { contents: read }
 jobs:
   app:
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, ubuntu-24.04], wait: ["55", "120"] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15], wait: ["55", "120", "200"] } }
     name: ${{ matrix.os }} ${{ matrix.wait }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -15,6 +15,7 @@ jobs:
         with: { node-version: 24 }
       - run: |
           npm ci --ignore-scripts > /dev/null && node node_modules/electron/install.js
+          python3 lab/why.py .
           python3 lab/patch.py ${{ matrix.wait }}
           if [ "$RUNNER_OS" = Linux ]; then
             sudo -n apt-get update -qq
@@ -22,3 +23,6 @@ jobs:
             sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bash -c 'openbox > /dev/null 2>&1 & sleep 1; node lab/bar.js .'
           else node lab/bar.js .; fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "shots-${{ matrix.wait }}", path: "shots", retention-days: 1 }

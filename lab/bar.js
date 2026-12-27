@@ -31,9 +31,10 @@ async function page(port, match) {
   const electron = require("electron"), here = __dirname, dir = path.resolve(process.argv[2] || ".");
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "osky-"));
   fs.writeFileSync(path.join(data, "preferences.json"), JSON.stringify({ onboarded: true, automaticUpdates: false, provider: "custom", customBaseUrl: "http://127.0.0.1:8765/v1", models: { custom: "made-up" }, reviewMode: "never", asksLess: true, voice: false }));
+  const dump = path.resolve("shots"); fs.mkdirSync(dump, { recursive: true });
   const target = spawn(electron, [path.join(here, "under.js"), "--remote-debugging-port=9444", "--user-data-dir=" + fs.mkdtempSync(path.join(os.tmpdir(), "tgt-"))], { stdio: "ignore" });
   t = await page(9444, "data:text/html"); await wait(1500);
-  const app = spawn(electron, [dir, "--user-data-dir=" + data, "--remote-debugging-port=9333"], { stdio: "ignore", cwd: dir });
+  const app = spawn(electron, [dir, "--user-data-dir=" + data, "--remote-debugging-port=9333"], { stdio: "ignore", cwd: dir, env: { ...process.env, DUMP: dump } });
   const bar = await page(9333, "bar.html"); await wait(4000);
   await bar(`window.__lags=[];window.__lag=async(at)=>{if(!display)return;const c=document.createElement("canvas");c.width=80;c.height=12;const x=c.getContext("2d",{willReadFrequently:true});
     const grab=()=>{const k=video.videoWidth/screen.width;x.drawImage(video,(screenX+outerWidth/2-40)*k,(screenY+outerHeight/2-6)*k,80*k,12*k,0,0,80,12);return new Uint8ClampedArray(x.getImageData(0,0,80,12).data)};
@@ -53,6 +54,7 @@ async function page(port, match) {
     while (Date.now() < end) { await wait(100); last = await bar(`JSON.stringify([mode, said, $("sheet").hidden ? "" : $("sheet").innerText.slice(0,120)])`); const [mode] = JSON.parse(last); if (!["idle"].includes(mode)) seen++; if (seen && ["idle", "done", "paused"].includes(mode)) break; }
     return { hits: await t("log.length"), last, ms: Math.round(performance.now() - started) };
   };
+  if (process.env.THREE) {}
   // The bar can be somewhere else while it works, so look where it is then.
   step = { action: "wait", effect: "none" }; tries = 5; const p = settle("Where is the bar"); await wait(700 + DELAY / 2); const [bx, by, , , sw, sh] = await place(); await p;
   const at = { x: Math.round(bx - origin[0]), y: Math.max(32, Math.round(by - origin[1])) };
@@ -69,5 +71,6 @@ async function page(port, match) {
     console.log("RESULT", name.padEnd(22), "done", ok, "of " + N + " | asked the AI again", again, "| median", took.sort((x, y) => x - y)[N >> 1], "ms", bad.length ? "| " + bad.slice(0, 3).join(" ; ") : "");
   }
   for (const l of JSON.parse(await bar("JSON.stringify(__lags)"))) console.log("LAG", JSON.stringify(l));
+  try { console.log(fs.readFileSync(path.join(dump, "why.log"), "utf8").trim().split("\n").map((l) => "WHY " + l.slice(0, 300)).join("\n")); } catch {}
   app.kill(); target.kill(); process.exit(0);
 })().catch((e) => { console.log("FAIL", e.message); process.exit(1); });
