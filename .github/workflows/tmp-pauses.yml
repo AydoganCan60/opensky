@@ -3,11 +3,11 @@ on: { push: { branches: [test/mail-filter] } }
 permissions: { contents: read }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27], tap: ["", "25 session", "120 session", "25 hid"] } }
-    name: ${{ matrix.os }} ${{ matrix.tap }}
+    strategy: { fail-fast: false, matrix: { os: [macos-26], tap: ["", "25 session"], hang: ["", "120 700", "300 900", "700 1500"] } }
+    name: ${{ matrix.os }} [${{ matrix.tap }}] hang [${{ matrix.hang }}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
-    env: { TAP: "${{ matrix.tap }}", ONLY: mail, N: "15", THINK: "900" }
+    env: { TAP: "${{ matrix.tap }}", HANG: "${{ matrix.hang }}", ONLY: mail, N: "15", THINK: "900" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

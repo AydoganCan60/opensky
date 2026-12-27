@@ -4,11 +4,11 @@ const { spawn, execFileSync } = require("node:child_process"), fs = require("nod
 if (!process.env.GITHUB_ACTIONS) throw Error("Only on hosted machines");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)); const [, , dir, name] = process.argv; const N = +(process.env.N || 5), THINK = +(process.env.THINK || 2500);
 const out = path.resolve("shots/" + name); fs.mkdirSync(out, { recursive: true });
-let decide = () => null, rounds = 0, told = [], pics = 0;
+let held = 0, decide = () => null, rounds = 0, told = [], pics = 0;
 http.createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", async () => {
   const body = JSON.parse(b || "{}"), last = (body.messages || []).filter((m) => m.role === "tool").at(-1)?.content; if (last) told.push(typeof last === "string" ? last : JSON.stringify(last));
   const all = JSON.stringify(body.messages || "").match(/data:image\/jpeg;base64,([^"]+)/g) || []; if (all.length && process.env.PICS) fs.writeFileSync(path.join(out, ++pics + ".jpg"), Buffer.from(all.at(-1).split(",")[1], "base64"));
-  const steps = decide(rounds++); await wait(THINK); const again = steps;
+  if (last && /was not sent/.test(JSON.stringify(last)) && rounds) { rounds--; held++; } const steps = decide(rounds++); await wait(THINK); const again = steps;
   const message = again ? { role: "assistant", content: null, tool_calls: [{ id: "c" + Date.now(), type: "function", function: { name: "desktop", arguments: JSON.stringify({ steps: again }) } }] } : { role: "assistant", content: "All finished." };
   res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ choices: [{ index: 0, finish_reason: again ? "tool_calls" : "stop", message }] })); }); }).listen(8765, "127.0.0.1");
 // A shop: the page takes a while to come, and its pictures come later still. Each page looks different.
@@ -40,14 +40,15 @@ const shot = (n) => { try { execFileSync("screencapture", ["-x", path.join(out, 
     const long = "World War II (1939-1945) was a global conflict between the Allied Powers and the Axis Powers."; let had = "";
     const read = async () => { native.press("primary+a"); await wait(200); native.press("primary+c"); await wait(300); had = execFileSync("pbpaste", { encoding: "utf8" }).replace(/\u00a0/g, " ").trim(); return had; };
     const clear = async () => { native.press("primary+a"); await wait(200); native.press("backspace"); await wait(900); };
-    const both = async (i) => (await read()) === long;
+    const both = async (i) => { const t = await read(); if (t !== long) console.log("PAUSE", name, "Mail had", JSON.stringify(t)); return t === long; };
+    const [stop, go] = (process.env.HANG || "").split(" ").map(Number); let hanging = !!stop; if (hanging) { const pid = execFileSync("pgrep", ["-x", "Mail"], { encoding: "utf8" }).trim().split("\n")[0]; (async () => { while (hanging) { try { process.kill(+pid, "SIGSTOP"); await wait(stop); process.kill(+pid, "SIGCONT"); } catch { return; } await wait(go * (0.6 + Math.random() * 0.8)); } })(); }
     await scene("Mail, select all and type in one go", (i) => (r) => [[type("The old text, which goes.")], [key("primary+a"), type(long)]][r], both, clear); console.log("PAUSE", name, "Mail has", JSON.stringify(had));
-    await scene("Mail, select all, look, then type", (i) => (r) => [[type("The old text, which goes.")], [key("primary+a")], [type(long)]][r], both, clear); console.log("PAUSE", name, "Mail has", JSON.stringify(had)); execFileSync("pkill", ["-x", "Mail"]); await wait(1500); }
+    await scene("Mail, select all, look, then type", (i) => (r) => [[type("The old text, which goes.")], [key("primary+a")], [type(long)]][r], both, clear); console.log("PAUSE", name, "Mail has", JSON.stringify(had)); hanging = false; await wait(800); execFileSync("pkill", ["-x", "Mail"]); await wait(1500); }
   for (const browser of ["Safari", "Google Chrome"].filter((b) => only.test(b))) { slow = 0; web = { at: null, clicked: 0, loads: 0 }; try { execFileSync("open", ["-a", browser, "http://127.0.0.1:8124/shop", ...(browser === "Safari" ? [] : ["--args", "--no-first-run", "--no-default-browser-check", "--disable-features=ChromeWhatsNewUI"])], { timeout: 60000 }); } catch { console.log("PAUSE no", browser); continue; } await wait(12000); shot(browser); slow = 1500;
     // The AI waits while it sees no button, as a real one would.
     const go = () => (web.at ? [{ action: "click", ...spot(web.at), effect: "none" }, rest] : [rest]); let from = 0; const start = async () => { await wait(4500); from = web.clicked; };
     await scene(browser + ", reload and click", () => (r) => (r === 0 ? [key("primary+r"), rest] : web.clicked > from ? null : go()), () => web.clicked === from + 1, start);
     await scene(browser + ", click, then click on the next page", () => (r) => (web.clicked >= from + 2 ? null : go()), () => web.clicked === from + 2, start);
     execFileSync("pkill", ["-x", browser]); await wait(1500); }
-  console.log("PAUSE SUM", name, JSON.stringify(sum)); try { console.log(fs.readFileSync(path.join(out, "why.log"), "utf8").trim().split("\n").slice(-60).map((l) => "WHY " + name + " " + l.slice(0, 220)).join("\n")); } catch {} const odd = errors.split("\n").filter((l) => /TypeError|Uncaught|Unhandled/.test(l)); if (odd.length) console.log("ERRORS", odd.slice(0, 5).join("\n")); app.kill(); process.exit(0);
+  console.log("PAUSE SUM", name, JSON.stringify(sum), "decided again", held); try { console.log(fs.readFileSync(path.join(out, "why.log"), "utf8").trim().split("\n").slice(-60).map((l) => "WHY " + name + " " + l.slice(0, 220)).join("\n")); } catch {} const odd = errors.split("\n").filter((l) => /TypeError|Uncaught|Unhandled/.test(l)); if (odd.length) console.log("ERRORS", odd.slice(0, 5).join("\n")); app.kill(); process.exit(0);
 })().catch((e) => { console.log("PAUSE FAIL", name, e.stack); process.exit(1); });
