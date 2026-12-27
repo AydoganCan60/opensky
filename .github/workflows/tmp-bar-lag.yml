@@ -1,0 +1,24 @@
+name: Bar in the picture on a Mac (temporary)
+on: { push: { branches: [test/bar-lag] } }
+permissions: { contents: read }
+jobs:
+  app:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, ubuntu-24.04], wait: ["55", "120"] } }
+    name: ${{ matrix.os }} ${{ matrix.wait }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { N: "20" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          npm ci --ignore-scripts > /dev/null && node node_modules/electron/install.js
+          python3 lab/patch.py ${{ matrix.wait }}
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -yq --no-install-recommends xvfb openbox dbus-x11 at-spi2-core python3-gi x11-utils > /dev/null
+            sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bash -c 'openbox > /dev/null 2>&1 & sleep 1; node lab/bar.js .'
+          else node lab/bar.js .; fi
